@@ -8,24 +8,23 @@ function IntroScene:init(data)
     local bg = Pixel.new(0x000000, 1, _G.screenW, _G.screenH)
     self:addChild(bg)
 
-    -- 2. 타이틀 텍스트
-    self.title = TextField.new(Font:get(32), "령잡이")
-    self.title:setScale(2.5)
-    self.title:setTextColor(0xFFE66D)
-    self.title:setPosition(_G.screenW/2 - self.title:getWidth()/2, _G.screenH/3)
-    self:addChild(self.title)
+    -- 타이틀: 큰 폰트(72) 사용
+    local titleField = TextField.new(Font:get(72), "령잡이")
+    titleField:setTextColor(0xFFFFFF)
+    titleField:setPosition(_G.screenW/2 - 100, _G.screenH * 0.3)
+    titleField:setScale(1.2) -- 72px x 1.2 = 약 86px 크기
+    self:addChild(titleField)
 
-    local subtitle = TextField.new(Font:get(14), "잊힌 신수를 찾아서")
-    subtitle:setScale(2)
-    subtitle:setTextColor(0xB8A0F0)
-    subtitle:setPosition(_G.screenW/2 - subtitle:getWidth()/2, _G.screenH/3 + 80)
-    self:addChild(subtitle)
+    -- 서브타이틀: 28px 사용
+    local subField = TextField.new(Font:get(28), "잊힌 신수를 찾아서")
+    subField:setTextColor(0xAAAAAA)
+    subField:setPosition(_G.screenW/2 - 95, _G.screenH * 0.38)
+    self:addChild(subField)
 
-    -- 3. 시작 안내
-    self.msg = TextField.new(Font:get(16), "- 터치하여 시작 -")
-    self.msg:setScale(2)
-    self.msg:setTextColor(0xaaaaaa)
-    self.msg:setPosition(_G.screenW/2 - self.msg:getWidth()/2, _G.screenH * 0.7)
+    -- 시작 안내: 24px 사용
+    self.msg = TextField.new(Font:get(24), "화면을 터치하거나 A버튼을 누르세요")
+    self.msg:setTextColor(0xFFFFFF)
+    self.msg:setPosition(_G.screenW/2 - 145, _G.screenH * 0.75)
     self:addChild(self.msg)
 
     -- 터치 이벤트 (가상 함수처럼 작동)

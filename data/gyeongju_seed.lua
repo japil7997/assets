@@ -34,7 +34,7 @@ GyeongjuSeed.places = {
 }
 
 GyeongjuSeed.monsters = {
-    { id = 1, code = "cheomseongmong", name = "첨성몽", type = "별빛", rarity = "guardian", captureRate = 0.08, categories = {"observatory"}, description = "첨성대 꼭대기에서 별자리를 꿈꾸는 경주의 대표 숨은령.", temperament = "조용하지만 호기심이 많다." },
+    { id = 1, code = "cheomseongmong", name = "첨성몽", type = "별빛", rarity = "guardian", captureRate = 0.08, categories = {"observatory"}, description = "첨성대 꼭대기에서 별자리를 꿈꾸는 경주의 대표 숨은령.", temperament = "조용하지만 호기심이 많다.", sprite_path = "assets/images/monsters/cheomseongmong.png" },
     { id = 2, code = "neungdori", name = "능돌이", type = "돌결", rarity = "common", captureRate = 0.65, categories = {"heritage"}, description = "왕릉 둘레의 작은 돌에서 태어난 둥근 몬스터.", temperament = "느긋하고 잘 굴러다닌다." },
     { id = 3, code = "wolbitgae", name = "월빛개", type = "물결", rarity = "uncommon", captureRate = 0.45, categories = {"heritage", "nature"}, description = "월지 수면에 비친 달빛을 따라 걷는 작은 빛짐승.", temperament = "밤 산책을 좋아한다." },
     { id = 4, code = "tapssak", name = "탑싹", type = "돌결", rarity = "common", captureRate = 0.62, categories = {"temple", "heritage"}, description = "석탑 틈에서 싹처럼 돋아나는 돌결 몬스터.", temperament = "높은 곳을 보면 들뜬다." },
@@ -52,7 +52,7 @@ GyeongjuSeed.monsters = {
     { id = 16, code = "bunhwangbyeok", name = "분황벽", type = "돌결", rarity = "uncommon", captureRate = 0.43, categories = {"temple"}, description = "분황사 벽돌탑의 결을 닮은 네모난 몬스터.", temperament = "차곡차곡 쌓는 것을 좋아한다." },
     { id = 17, code = "hwangnyongul", name = "황룡울", type = "기억", rarity = "rare", captureRate = 0.24, categories = {"heritage"}, description = "사라진 황룡사 목탑의 울림을 품은 기억 몬스터.", temperament = "잃어버린 것을 찾으려 한다." },
     { id = 18, code = "gyochonrang", name = "교촌랑", type = "장터", rarity = "common", captureRate = 0.66, categories = {"heritage", "market"}, description = "교촌마을 골목에서 길 안내를 해주는 명랑한 몬스터.", temperament = "처음 온 사람에게 친절하다." },
-    { id = 19, code = "yeokmari", name = "역마리", type = "기억", rarity = "common", captureRate = 0.68, categories = {"station"}, description = "옛 경주역의 발자국과 여행 가방 기억에서 태어났다.", temperament = "출발을 기다린다." },
+    { id = 19, code = "yeokmari", name = "역마리", type = "기억", rarity = "common", captureRate = 0.68, categories = {"station"}, description = "옛 경주역의 발자국과 여행 가방 기억에서 태어난 동반자.", temperament = "출발을 기다린다.", sprite_path = "assets/images/monsters/yeokmari.png" },
     { id = 20, code = "sillayeong", name = "신라영", type = "별빛", rarity = "epic", captureRate = 0.12, categories = {"heritage", "observatory"}, description = "경주의 별 조각을 모두 모으면 모습을 드러내는 왕도의 숨은령.", temperament = "플레이어의 기록을 시험한다." }
 }
 
