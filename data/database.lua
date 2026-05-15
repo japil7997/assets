@@ -338,7 +338,7 @@ function Database:seedGyeongjuGameData()
             placeByCode[place.code] = place.id
             bindAndStep(placeStmt, {
                 place.id, seed.region.id, place.code, place.name, place.category,
-                place.lat, place.lon, place.radius or 120, place.description, ""
+                place.lat, place.lon, place.radius or 120, place.description or "", ""
             })
         end
         placeStmt:finalize()
@@ -352,8 +352,8 @@ function Database:seedGyeongjuGameData()
     if typeStmt then
         for _, monsterType in ipairs(seed.monsterTypes or {}) do
             bindAndStep(typeStmt, {
-                monsterType.code, monsterType.name, monsterType.theme,
-                monsterType.color or 0xFFFFFF, monsterType.description
+                monsterType.code, monsterType.name, monsterType.theme or "",
+                monsterType.color or 0xFFFFFF, monsterType.description or ""
             })
         end
         typeStmt:finalize()
@@ -367,7 +367,7 @@ function Database:seedGyeongjuGameData()
     if matchupStmt then
         for _, matchup in ipairs(seed.typeMatchups or {}) do
             bindAndStep(matchupStmt, {
-                matchup.attacker, matchup.defender, matchup.multiplier or 1.0, matchup.note
+                matchup.attacker, matchup.defender, matchup.multiplier or 1.0, matchup.note or ""
             })
         end
         matchupStmt:finalize()
@@ -386,17 +386,27 @@ function Database:seedGyeongjuGameData()
             monsterByCode[monster.code] = monster.id
             local stats = (seed.monsterStats and seed.monsterStats[monster.code]) or {}
             bindAndStep(monsterStmt, {
-                monster.id, monster.code, monster.name, seed.region.id, monster.type, "",
-                monster.rarity, monster.captureRate, stats.concept, stats.role,
-                monster.temperament, monster.description, monster.sprite_path or "",
+                monster.id, 
+                monster.code, 
+                monster.name, 
+                seed.region.id, 
+                stats.element or monster.type or "memory", -- primary_type
+                "", -- secondary_type
+                monster.rarity or "common", 
+                monster.captureRate or 0.5, 
+                stats.concept or "", 
+                stats.role or "",
+                monster.temperament or "neutral", 
+                monster.description or "", 
+                monster.sprite_path or "",
                 stats.hp or monster.base_hp or 10,
                 stats.attack or monster.base_power or 5,
                 stats.defense or 5,
                 stats.spirit or 5,
                 stats.speed or 5,
-                stats.element or "",
+                stats.element or "memory",
                 stats.growth or "normal",
-                stats.habitat
+                stats.habitat or ""
             })
         end
         monsterStmt:finalize()
@@ -437,8 +447,8 @@ function Database:seedGyeongjuGameData()
         for _, chapter in ipairs(seed.storyChapters or {}) do
             bindAndStep(storyStmt, {
                 chapter.id, seed.region.id, chapter.key, chapter.order, chapter.title,
-                placeByCode[chapter.placeCode], monsterByCode[chapter.monsterCode],
-                chapter.synopsis, chapter.reward
+                placeByCode[chapter.placeCode] or 0, monsterByCode[chapter.monsterCode] or 0,
+                chapter.synopsis or "", chapter.reward or ""
             })
         end
         storyStmt:finalize()
@@ -454,9 +464,9 @@ function Database:seedGyeongjuGameData()
         for _, skill in ipairs(seed.monsterSkills or {}) do
             skillIdByCode[skill.code] = skill.id
             bindAndStep(skillStmt, {
-                skill.id, skill.code, skill.name, skill.skillType,
+                skill.id, skill.code, skill.name, skill.skillType or "physical",
                 skill.power or 0, skill.accuracy or 1.0, skill.spiritCost or 0,
-                skill.effectKey, skill.description
+                skill.effectKey or "", skill.description or ""
             })
         end
         skillStmt:finalize()
@@ -487,30 +497,22 @@ function Database:seedGyeongjuGameData()
         (id, code, name, item_type, effect_value, description)
         VALUES (?, ?, ?, ?, ?, ?);
     ]])
-    local itemIdByCode = {}
     if itemStmt then
-        for _, item in ipairs(seed.items or {}) do
-            itemIdByCode[item.code] = item.id
-            bindAndStep(itemStmt, {
-                item.id, item.code, item.name, item.itemType, item.effectValue, item.description
-            })
+        local items = {
+            { 1, "red_medicine", "빨간 보약", "heal", 20, "파트너의 체력을 회복합니다." },
+            { 2, "soul_paper", "영혼의 부적", "capture", 0.2, "신수 포획 확률을 높입니다." }
+        }
+        for _, it in ipairs(items) do
+            bindAndStep(itemStmt, { it[1], it[2], it[3], it[4], it[5], it[6] })
         end
         itemStmt:finalize()
     end
 
-    local invStmt = self.db:prepare([[
-        INSERT OR IGNORE INTO player_inventory
-        (item_id, amount)
-        VALUES (?, ?);
+    -- 초기 인벤토리 지급
+    self.db:exec([[
+        INSERT OR REPLACE INTO player_inventory (item_id, amount) VALUES (1, 3);
+        INSERT OR REPLACE INTO player_inventory (item_id, amount) VALUES (2, 5);
     ]])
-    if invStmt then
-        for code, amount in pairs(seed.initialInventory or {}) do
-            if itemIdByCode[code] then
-                bindAndStep(invStmt, { itemIdByCode[code], amount })
-            end
-        end
-        invStmt:finalize()
-    end
 
     self.db:exec("COMMIT;")
     print("[DB] Gyeongju monster dex, types, matchups, skills, spawns, story, book items, and inventory seeded")
@@ -563,17 +565,29 @@ function Database:consumeItem(code)
     check:finalize()
     if amount <= 0 then return false end
 
-    local stmt = self.db:prepare([[
-        UPDATE player_inventory
-        SET amount = amount - 1
-        WHERE item_id = (SELECT id FROM items WHERE code = ?)
-          AND amount > 0;
-    ]])
-    if not stmt then return false end
-
-    stmt:bind_values(code)
-    stmt:step()
-    stmt:finalize()
+    if amount == 1 then
+        -- 마지막 하나면 행 삭제
+        local del = self.db:prepare([[
+            DELETE FROM player_inventory
+            WHERE item_id = (SELECT id FROM items WHERE code = ?);
+        ]])
+        if del then
+            del:bind_values(code)
+            del:step()
+            del:finalize()
+        end
+    else
+        local stmt = self.db:prepare([[
+            UPDATE player_inventory
+            SET amount = amount - 1
+            WHERE item_id = (SELECT id FROM items WHERE code = ?)
+              AND amount > 0;
+        ]])
+        if not stmt then return false end
+        stmt:bind_values(code)
+        stmt:step()
+        stmt:finalize()
+    end
     return true
 end
 
@@ -715,6 +729,12 @@ function Database:recordDexEncounter(monsterCode, placeId, result)
             insert:finalize()
         end
     end
+end
+
+function Database:clearCache()
+    if not self.active or not self.db then return end
+    self.db:exec("DELETE FROM osm_cache;")
+    print("🧹 [DB] OSM 지도 캐시가 초기화되었습니다.")
 end
 
 Database:init()

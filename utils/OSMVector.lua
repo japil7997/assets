@@ -1,5 +1,5 @@
 local OSMVector = {}
-local Database = require("data/Database")
+local Database = require("data/database")
 Database:init()
 
 OSMVector.SCALE = 450000
@@ -58,6 +58,11 @@ function OSMVector:fetchAll(lat, lon, range, callback)
     local query = "[out:json][timeout:25];("
         .. 'way(' .. bbox .. ')["highway"];'
         .. 'way(' .. bbox .. ')["building"];'
+        .. 'way(' .. bbox .. ')["landuse"];'
+        .. 'way(' .. bbox .. ')["natural"~"water|wood|grass"];'
+        .. 'node(' .. bbox .. ')["shop"~"convenience|supermarket"];'
+        .. 'node(' .. bbox .. ')["amenity"~"hospital|clinic|townhall"];'
+        .. 'node(' .. bbox .. ')["leisure"~"park"];'
         .. ");out geom;"
 
     local encoded = urlencode(query)
@@ -92,28 +97,53 @@ function OSMVector:fetchAll(lat, lon, range, callback)
 
             local result = {
                 roads = {},
-                buildings = {}
+                buildings = {},
+                areas = {},
+                convenience = {},
+                hospitals = {},
+                townhalls = {},
+                parks = {}
             }
 
             for _, el in ipairs(data.elements) do
                 local tags = el.tags or {}
 
-                if tags.highway and el.geometry then
-                    table.insert(result.roads, {
-                        geometry = el.geometry,
-                        type = tags.highway
-                    })
-
-                elseif tags.building and el.geometry then
-                    table.insert(result.buildings, {
-                        geometry = el.geometry
-                    })
+                if el.type == "way" then
+                    if tags.highway and el.geometry then
+                        table.insert(result.roads, {
+                            geometry = el.geometry,
+                            type = tags.highway
+                        })
+                    elseif tags.building and el.geometry then
+                        table.insert(result.buildings, {
+                            geometry = el.geometry
+                        })
+                    elseif (tags.landuse or tags.natural) and el.geometry then
+                        local aType = tags.landuse or tags.natural
+                        table.insert(result.areas, {
+                            geometry = el.geometry,
+                            type = aType
+                        })
+                    end
+                elseif el.type == "node" then
+                    local item = { lat = el.lat, lon = el.lon, name = tags.name }
+                    if tags.shop then
+                        table.insert(result.convenience, item)
+                    elseif tags.amenity == "hospital" or tags.amenity == "clinic" then
+                        table.insert(result.hospitals, item)
+                    elseif tags.amenity == "townhall" then
+                        table.insert(result.townhalls, item)
+                    elseif tags.leisure == "park" or tags.amenity == "park" then
+                        table.insert(result.parks, item)
+                    end
                 end
             end
 
             print("✅ 로드 성공:",
                 "roads:", #result.roads,
-                "buildings:", #result.buildings
+                "buildings:", #result.buildings,
+                "areas:", #result.areas,
+                "POI:", #result.convenience + #result.hospitals + #result.townhalls + #result.parks
             )
 
             Database:save(cache_key, result)

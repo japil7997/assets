@@ -1,136 +1,66 @@
-
-
 local Player = {}
 
--- 🔥 위치 (핵심: lat/lon 기반)
--- Start position presets
--- Sacheon, current local test position
---Player.lat = 35.074462
---Player.lon = 128.069212
-
--- Seoul, Gangnam test position
--- Player.lat = 37.497952
--- Player.lon = 127.027619
-
--- Gyeongju, Cheomseongdae test position for the Gyeongju monster/story seed
-Player.lat = 35.8347
-Player.lon = 129.2187
-
-
--- 기존 시스템 호환용 (렌더 좌표)
+-- 위치 정보
+Player.lat = 35.8427
+Player.lon = 129.2180
 Player.worldX = 0
 Player.worldY = 0
-
--- 이동 속도 (픽셀 기준)
 Player.speed = 250*1.3
 
--- 내부 상태
-Player.vx = 0
-Player.vy = 0
+-- 인벤토리 및 파트너
+Player.partner = nil
+Player.inventory = {} -- 포획한 신수들 저장
+Player.maxInventory = 6
 
---------------------------------------------------
--- 초기화
---------------------------------------------------
 function Player:init(lat, lon)
     if lat then self.lat = lat end
     if lon then self.lon = lon end
 end
 
---------------------------------------------------
--- 업데이트 (MapScene에서 그대로 호출 가능)
---------------------------------------------------
--- keys: _G.activeKeys
--- maxW, maxH: 기존 호환용 (안 씀)
--- OSM: 반드시 전달해야 함
 function Player:update(keys, maxW, maxH, OSM)
-    local dt = 1/60 -- 기존 코드 호환 (delta 안 쓰는 구조라 고정)
+    local dt = 1/60
+    local vx, vy = 0, 0
+    if keys.left then vx = vx - self.speed end
+    if keys.right then vx = vx + self.speed end
+    if keys.up then vy = vy - self.speed end
+    if keys.down then vy = vy + self.speed end
 
-    self.vx = 0
-    self.vy = 0
-
-    if keys.left then self.vx = self.vx - self.speed end
-    if keys.right then self.vx = self.vx + self.speed end
-    if keys.up then self.vy = self.vy - self.speed end
-    if keys.down then self.vy = self.vy + self.speed end
-
-    -- 대각선 속도 보정
-    if self.vx ~= 0 and self.vy ~= 0 then
-        self.vx = self.vx * 0.7071
-        self.vy = self.vy * 0.7071
+    if vx ~= 0 and vy ~= 0 then
+        vx, vy = vx * 0.7071, vy * 0.7071
     end
 
-    local dx = self.vx * dt
-    local dy = self.vy * dt
-
-    --------------------------------------------------
-    -- 🔥 핵심: px → lat/lon 변환
-    --------------------------------------------------
     if OSM then
-        local dLat, dLon = OSM:unproject(dx, dy)
+        local dLat, dLon = OSM:unproject(vx * dt, vy * dt)
         self.lat = self.lat + dLat
         self.lon = self.lon + dLon
-    else
-        -- fallback (디버그용)
-        self.worldX = self.worldX + dx
-        self.worldY = self.worldY + dy
     end
 end
 
---------------------------------------------------
--- 🔥 화면 좌표 계산 (반드시 이걸 사용)
---------------------------------------------------
 function Player:updateScreenPosition(OSM, mapW, mapH)
     if not OSM then return end
-
     local px, py = OSM:project(self.lat, self.lon)
-
-    local cx = mapW / 2
-    local cy = mapH / 2
-
-    self.worldX = px + cx
-    self.worldY = py + cy
+    self.worldX = px + mapW / 2
+    self.worldY = py + mapH / 2
 end
 
 --------------------------------------------------
--- 파트너 신수 시스템
+-- 🐾 파트너 및 포획 시스템
 --------------------------------------------------
-Player.partner = nil
 
 function Player:setPartner(monsterCode, seed, db)
     if not seed then return end
-
     local monster = nil
     for _, m in ipairs(seed.monsters) do
-        if m.code == monsterCode then
-            monster = m
-            break
-        end
+        if m.code == monsterCode then monster = m; break end
     end
     if not monster then return end
 
-    local stats = seed.monsterStats and seed.monsterStats[monsterCode] or {}
-
-    -- 스킬 로드 (DB 우선, fallback으로 seed 직접 참조)
+    local stats = seed.monsterStats[monsterCode] or {}
     local skills = {}
-    if db and db.getMonsterSkills then
-        skills = db:getMonsterSkills(monsterCode)
-    end
-    if #skills == 0 and seed.monsterSkillsets and seed.monsterSkillsets[monsterCode] then
-        for _, skillCode in ipairs(seed.monsterSkillsets[monsterCode]) do
-            for _, sk in ipairs(seed.monsterSkills or {}) do
-                if sk.code == skillCode then
-                    table.insert(skills, {
-                        code = sk.code,
-                        name = sk.name,
-                        skillType = sk.skillType,
-                        power = sk.power or 0,
-                        accuracy = sk.accuracy or 1.0,
-                        spiritCost = sk.spiritCost or 0,
-                        effectKey = sk.effectKey,
-                        description = sk.description
-                    })
-                    break
-                end
+    if seed.monsterSkillsets[monsterCode] then
+        for _, scode in ipairs(seed.monsterSkillsets[monsterCode]) do
+            for _, sk in ipairs(seed.monsterSkills) do
+                if sk.code == scode then table.insert(skills, sk); break end
             end
         end
     end
@@ -138,29 +68,61 @@ function Player:setPartner(monsterCode, seed, db)
     self.partner = {
         code = monster.code,
         name = monster.name,
-        type = monster.type,
-        rarity = monster.rarity,
+        sprite_path = monster.sprite_path,
         element = stats.element or "memory",
         level = 1,
-        maxHp = stats.hp or 24,
-        hp = stats.hp or 24,
-        attack = stats.attack or 11,
+        exp = 0,
+        nextExp = 100,
+        hp = stats.hp or 30,
+        maxHp = stats.hp or 30,
+        attack = stats.attack or 10,
         defense = stats.defense or 10,
-        spirit = stats.spirit or 12,
-        speed = stats.speed or 19,
+        spirit = stats.spirit or 10,
+        speed = stats.speed or 10,
         skills = skills
     }
     print("🐾 파트너 설정: " .. self.partner.name)
 end
 
-function Player:getPartner()
-    return self.partner
+-- 신수 포획 (인벤토리 추가)
+function Player:addMonster(monsterData)
+    if #self.inventory >= self.maxInventory then
+        print("📦 인벤토리가 가득 찼습니다!")
+        return false
+    end
+    table.insert(self.inventory, monsterData)
+    print("✨ 도감 등록: " .. monsterData.name)
+    return true
+end
+
+-- 경험치 획득 및 레벨업
+function Player:addExp(amount)
+    if not self.partner then return end
+    self.partner.exp = self.partner.exp + amount
+    print("📈 경험치 획득: " .. amount)
+    
+    if self.partner.exp >= self.partner.nextExp then
+        self:levelUp()
+    end
+end
+
+function Player:levelUp()
+    local p = self.partner
+    p.level = p.level + 1
+    p.exp = p.exp - p.nextExp
+    p.nextExp = math.floor(p.nextExp * 1.5)
+    
+    -- 스탯 상승
+    p.maxHp = math.floor(p.maxHp * 1.1)
+    p.hp = p.maxHp
+    p.attack = math.floor(p.attack * 1.1)
+    p.defense = math.floor(p.defense * 1.1)
+    
+    print("🌟 레벨 업! Lv." .. p.level)
 end
 
 function Player:healPartner()
-    if self.partner then
-        self.partner.hp = self.partner.maxHp
-    end
+    if self.partner then self.partner.hp = self.partner.maxHp end
 end
 
 return Player

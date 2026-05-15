@@ -12,16 +12,5 @@ _G.Utils = require("utils/utils")
 _G.Player = require("player/player")
 _G.UI = require("ui/ui")
 
--- 4. 씬 전환 (안전한 로드 방식)
-local MapScene = require("map/MapScene")
-
--- [체크] 만약 MapScene이 boolean(true)이라면 파일 끝에 return이 없는 것임
-if type(MapScene) == "boolean" then
-    print("🚨 에러: MapScene.lua 끝에 'return MapScene'이 빠져있습니다!")
-    -- 파일 끝에 return이 없어도 전역 변수로 선언되어 있다면 시도
-    if _G.MapScene then 
-        _G.sceneManager:changeScene(_G.MapScene) 
-    end
-else
-    _G.sceneManager:changeScene(MapScene)
-end
+-- 4. 씬 전환 (인트로부터 시작)
+_G.sceneManager:changeScene(require("intro/IntroScene"))

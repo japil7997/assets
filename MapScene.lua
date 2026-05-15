@@ -43,9 +43,9 @@ function MapScene:init(data)
     self.currentLat = (data and data.lat) or _G.Player.lat
     self.currentLon = (data and data.lon) or _G.Player.lon
     
-    OSM:setReference(self.currentLat, self.currentLon)
+        OSM:setReference(self.currentLat, self.currentLon)
     
-    self.mapW, self.mapH = 5000, 5000
+    self.mapW, self.mapH = 8000, 8000
     _G.Player.worldX, _G.Player.worldY = self.mapW / 2, self.mapH / 2
 
     -- 2. 상태 관리 및 [추가] 타일 메모리
@@ -60,6 +60,7 @@ function MapScene:init(data)
     self.buildingsData = {}
     self.holograms = {}
     self.poiMarkers = {}
+    self.npcMarkers = {} -- [추가] NPC 마커 목록
     self.lastMenuDown = false
     self.lastJumpDown = false
     self.lastBookDown = false
@@ -84,7 +85,9 @@ end
 ----------------------------------------------------------------
 
 function MapScene:setupLayers()
-    self.bgContainer = Sprite.new()
+    -- [수정] 단순 검은 배경 대신 격자 무늬 배경 생성
+    self.bgContainer = Renderer.createGridBackground(self.mapW * 2, self.mapH * 2)
+    self.bgContainer:setPosition(-self.mapW/2, -self.mapH/2)
     self:addChild(self.bgContainer)
 
     self.worldContainer = Sprite.new()
@@ -101,6 +104,12 @@ function MapScene:setupLayers()
 
     self.monsterLayer = Sprite.new()
     self.worldContainer:addChild(self.monsterLayer)
+
+    self.npcLayer = Sprite.new() -- [추가] NPC 레이어
+    self.worldContainer:addChild(self.npcLayer)
+
+    self.storyMarkerLayer = Sprite.new() -- [추가] 스토리 목표 마커 레이어
+    self.worldContainer:addChild(self.storyMarkerLayer)
 
     self.bookLayer = Sprite.new()
     self.worldContainer:addChild(self.bookLayer)
@@ -182,10 +191,40 @@ function MapScene:setupUI()
     self.encounterText:setPosition(math.floor(18), math.floor(68))
     self.uiLayer:addChild(self.encounterText)
 
-    -- 대화창 추가
+    -- [추가] 현재 목표 가이드 텍스트
+    self.goalText = TextField.new(Font:get(24), "")
+    self.goalText:setTextColor(0xd4af37)
+    self.goalText:setPosition(math.floor(18), math.floor(108))
+    self.uiLayer:addChild(self.goalText)
+
+    -- 대화창 추가 (하단 패드 영역 sh * 0.28을 확실히 피하도록 상단 영역 내 배치)
     self.dialogueBox = DialogueBox.new(sw * 0.9, 180)
-    self.dialogueBox:setPosition(sw / 2, sh - 40)
+    self.dialogueBox:setPosition(sw / 2, sh * 0.65) -- 패드 영역(0.72)보다 더 위로 조정
     self.uiLayer:addChild(self.dialogueBox)
+
+    -- [추가] 상호작용 프롬프트 (가까이 갔을 때 띄움)
+    self.interactPrompt = TextField.new(Font:get(24), "A: 대화하기")
+    self.interactPrompt:setTextColor(0xFFD700)
+    self.interactPrompt:setAnchorPoint(0.5, 0.5)
+    self.interactPrompt:setPosition(sw / 2, sh * 0.55)
+    self.uiLayer:addChild(self.interactPrompt)
+    self.interactPrompt:setVisible(false)
+
+    -- [추가] 퀘스트 방향 화살표
+    self.questArrow = Sprite.new()
+    local arrowGlow = Pixel.new(0xd4af37, 0.4, 60, 60)
+    arrowGlow:setAnchorPoint(0.5, 0.5)
+    self.questArrow:addChild(arrowGlow)
+    
+    local arrowText = TextField.new(Font:get(32), "▲")
+    arrowText:setTextColor(0xd4af37)
+    arrowText:setAnchorPoint(0.5, 0.5)
+    self.questArrow:addChild(arrowText)
+    
+    -- 화면 하단 중앙 근처에 배치
+    self.questArrow:setPosition(sw / 2, sh * 0.18)
+    self.uiLayer:addChild(self.questArrow)
+    self.questArrow:setVisible(false)
 end
 
 function MapScene:setupGameSystems()
@@ -194,12 +233,19 @@ function MapScene:setupGameSystems()
     self.story = StorySystem.new(GyeongjuSeed)
     self.storyText:setText(self.story:getStatusText())
     self:drawSeedPlaces()
+    self:spawnNPCs() -- [추가] NPC 배치
     self:createFloatingBook()
 
-    -- 파트너 신수 초기 설정 (역마리)
-    if not _G.Player.partner then
-        _G.Player:setPartner("yeokmari", GyeongjuSeed, Database)
-    end
+    self:updateStoryGuide() -- [추가] 초기 가이드 업데이트
+
+    -- [추가] 게임 시작 오프닝 독백
+    Timer.delayedCall(1000, function()
+        self.dialogueBox:showDialogue("주인공", {
+            "드디어 경주에 도착했군.",
+            "밤하늘의 별빛이 사라지다니... 스승님이 걱정하실 만해.",
+            "우선 이곳 옛 경주역에서 나를 기다리신다는 '역장님'을 찾아야겠어."
+        })
+    end)
 end
 
 function MapScene:drawSeedPlaces()
@@ -223,6 +269,40 @@ function MapScene:drawSeedPlaces()
         marker:setPosition(worldX, worldY)
         self.poiLayer:addChild(marker)
         table.insert(self.poiMarkers, marker)
+    end
+end
+
+function MapScene:spawnNPCs()
+    for _, npc in ipairs(GyeongjuSeed.npcs) do
+        local x, y = OSM:project(npc.lat, npc.lon)
+        local worldX = x + (self.mapW / 2)
+        local worldY = y + (self.mapH / 2)
+
+        local marker = Sprite.new()
+        
+        -- NPC를 상징하는 원형 아우라
+        local aura = Shape.new()
+        aura:setLineStyle(2, 0x58A8F0, 0.5)
+        drawCirclePath(aura, 0, 0, 40)
+        marker:addChild(aura)
+
+        -- NPC 상징 아이콘 (사람 모양 기호)
+        local icon = TextField.new(Font:get(32), "웃")
+        icon:setTextColor(0x58A8F0)
+        icon:setAnchorPoint(0.5, 0.5)
+        marker:addChild(icon)
+
+        -- 이름 텍스트
+        local nameText = TextField.new(Font:get(22), npc.name)
+        nameText:setTextColor(0xFFFFFF)
+        nameText:setAnchorPoint(0.5, 0.5)
+        nameText:setPosition(0, -50)
+        marker:addChild(nameText)
+
+        marker:setPosition(worldX, worldY)
+        self.npcLayer:addChild(marker)
+        
+        table.insert(self.npcMarkers, {view = marker, data = npc, x = worldX, y = worldY})
     end
 end
 
@@ -269,10 +349,64 @@ end
 function MapScene:updateMapMenuInput()
     local keys = _G.activeKeys or {}
     local bookDown = keys.book == true
+    local menuDown = keys.menu == true
+
+    -- 대화창이 열려있을 때 처리
+    if self.dialogueBox and self.dialogueBox:isVisible() then
+        if menuDown and not self.lastMenuDown then
+            self.dialogueBox:next()
+        end
+        self.lastMenuDown = menuDown
+        return true -- 입력 소비
+    end
+
     if bookDown and not self.lastBookDown then
         self:openMoram()
     end
+
+    -- [추가] NPC와 가까울 때 A버튼으로 대화 시작
+    if menuDown and not self.lastMenuDown and self.nearNPC then
+        -- 인사말(greeting)을 첫 페이지로 넣고 대사(dialogue)를 이어서 표시
+        local pages = {}
+        if self.nearNPC.greeting then table.insert(pages, self.nearNPC.greeting) end
+        if type(self.nearNPC.dialogue) == "table" then
+            for _, d in ipairs(self.nearNPC.dialogue) do table.insert(pages, d) end
+        elseif type(self.nearNPC.dialogue) == "string" then
+            table.insert(pages, self.nearNPC.dialogue)
+        end
+
+        self.dialogueBox:showDialogue(self.nearNPC.name, pages, function()
+            -- 대화 종료 후 스토리 진행 체크
+            local stage = self.story:getStage()
+            local npcCode = self.nearNPC.code
+            
+            -- [추가] 역장님과 첫 대화 시 스타팅 신수 획득
+            if npcCode == "station_master" and not _G.Player.partner then
+                _G.Player:setPartner("yeokmari", GyeongjuSeed, Database)
+                Timer.delayedCall(500, function()
+                    self.dialogueBox:showDialogue("시스템", {
+                        "역마리가 당신의 파트너가 되었습니다!",
+                        "이제 필드에서 야생 신수를 조사할 수 있습니다."
+                    })
+                end)
+            end
+
+            if npcCode == "station_master" and stage == 1 then
+                self.story:completeCurrentChapter()
+                self:updateStoryGuide() -- [추가] 가이드 즉시 갱신
+            elseif npcCode == "researcher_miru" and stage == 2 then
+                -- 대릉원 조사 시작 (챕터 완료는 몬스터 포획 시 발생하도록 설계됨)
+                print("[Story] Miru briefed player on Chapter 2")
+            elseif npcCode == "byeol_i" and stage == 3 then
+                print("[Story] Byeol-i pointed to the star fragment in Chapter 3")
+            end
+        end)
+        self.interactPrompt:setVisible(false)
+    end
+
     self.lastBookDown = bookDown
+    self.lastMenuDown = menuDown
+    return false
 end
 
 ----------------------------------------------------------------
@@ -319,7 +453,7 @@ function MapScene:updateMapArea(lat, lon)
     self.isUpdating = true
     self.worldContainer:setAlpha(0.6)
     
-    local span = 0.009 
+    local span = 0.012 
     OSM:fetchAll(lat, lon, span, function(result)
         if result and (result.roads or result.buildings) then
             result.lat = lat
@@ -342,23 +476,27 @@ function MapScene:processMapResult(result, cacheKey)
     end
 
     -- 지도 부하를 줄이기 위해 현재 구역만 다시 그립니다.
-
     self:clearLayers()
+
+    -- 구역 렌더링 (공원, 물 등)
+    if result.areas then
+        for _, area in ipairs(result.areas) do
+            Renderer.drawTownArea(self.roadLayer, area, self.mapW, OSM)
+        end
+    end
 
     if result.roads then
         for i, road in ipairs(result.roads) do 
-            if i > 90 then break end
-            Renderer.drawNeonRoad(self.roadLayer, road, self.mapW, OSM) 
+            if i > 300 then break end
+            Renderer.drawTownRoad(self.roadLayer, road, self.mapW, OSM) 
         end
     end
     
-    -- 건물 렌더링
+    -- 건물 렌더링 (2.5D 마을 스타일)
     if result.buildings then
-        local colors = Renderer.BUILDING_COLORS
         for i, b in ipairs(result.buildings) do 
-            if i > 70 then break end
-            local color = colors[((i-1) % #colors) + 1]
-            local points = Renderer.drawNeonBuilding(self.buildingLayer, b, color, self.mapW, OSM)
+            if i > 250 then break end
+            local points = Renderer.drawTownBuilding(self.buildingLayer, b, self.mapW, OSM)
             if points then table.insert(self.buildingsData, points) end
         end
     end
@@ -390,7 +528,7 @@ function MapScene:processHolograms(result)
     for _, target in ipairs(targets) do
         if target.data then
             for _, item in ipairs(target.data) do
-                if #self.holograms >= 32 then break end
+                if #self.holograms >= 64 then break end
                 local x, y = OSM:project(item.lat, item.lon)
                 local worldX = x + (self.mapW / 2)
                 local worldY = y + (self.mapH / 2)
@@ -425,6 +563,11 @@ function MapScene:onEnterFrame()
         return
     end
 
+    -- 입력 처리 및 대화창 활성 시 하단 로직 차단
+    if self:updateMapMenuInput() then
+        return
+    end
+
     if self.suppressFieldInputFrames and self.suppressFieldInputFrames > 0 then
         self.suppressFieldInputFrames = self.suppressFieldInputFrames - 1
         self.lastMenuDown = (_G.activeKeys and _G.activeKeys.menu) == true
@@ -454,8 +597,9 @@ function MapScene:onEnterFrame()
     end
 
     local sw, sh = application:getContentWidth(), application:getContentHeight()
+    local gameAreaHeight = sh * 0.72 -- 하단 패드 28% 제외 영역
     local targetCamX = (sw / 2) - _G.Player.worldX
-    local targetCamY = (sh / 2) - _G.Player.worldY
+    local targetCamY = (gameAreaHeight / 2) - _G.Player.worldY
     local curX, curY = self.worldContainer:getPosition()
 
     self.worldContainer:setPosition(
@@ -475,13 +619,17 @@ function MapScene:onEnterFrame()
     end
 
     self:updateAnimations()
+    self:checkNPCInteractions() -- [추가] NPC 상호작용 체크
     self:updateFloatingBook()
-    self:updateMapMenuInput()
+    -- self:updateMapMenuInput() -- 위에서 직접 호출함
     self:updateEncounterLoop()
+    self:updateStoryTrigger()
     
     if self.dialogueBox then
         self.dialogueBox:update()
     end
+
+    self:updateQuestArrow() -- [추가] 퀘스트 화살표 회전 업데이트
 end
 
 function MapScene:updateFloatingBook()
@@ -507,11 +655,37 @@ function MapScene:updateFloatingBook()
 end
 
 function MapScene:updateEncounterLoop()
-    if not self.encounters or not self.story then return end
+    if not self.encounters or not self.story or not _G.Player.partner then return end
+
+    -- [추가] 시작 후 유예 기간 (약 5초, 300프레임) 동안 인카운터 방지
+    self.encounterGraceTimer = (self.encounterGraceTimer or 0) + 1
+    if self.encounterGraceTimer < 300 then return end
 
     local encounter = self.encounters:tryEncounter(_G.Player.lat, _G.Player.lon, self.story:getStage())
     if encounter then
         self:startEncounterIntro(encounter)
+    end
+end
+
+function MapScene:updateStoryTrigger()
+    if not self.story or (self.dialogueBox and self.dialogueBox:isVisible()) then return end
+    
+    local chapter = self.story:getCurrentChapter()
+    if not chapter then return end
+    
+    local place, distance = self.encounters:getNearestPlace(_G.Player.lat, _G.Player.lon)
+    if place and place.code == chapter.placeCode and distance < (place.radius or 100) then
+        if not self.triggeredChapter or self.triggeredChapter ~= chapter.id then
+            self.triggeredChapter = chapter.id
+            
+            -- 스토리 대화 시작
+            local pages = {
+                "지도로 확인한 이곳이 바로 " .. place.name .. "인가...",
+                "기록된 정보에 따르면, " .. (chapter.synopsis or "조사를 시작해야 한다."),
+                "근처에서 신수의 기척이 느껴진다. 조심해!"
+            }
+            self.dialogueBox:showDialogue("조사원", pages)
+        end
     end
 end
 
@@ -580,35 +754,36 @@ end
 
 function MapScene:startBattle(encounter)
     if self.battleOverlay then return end
-    self.encounterText:setText("")
-    self.battleOverlay = BattleOverlay.new(encounter, {
-        capture = function(focusBonus)
-            self:tryCaptureEncounter(focusBonus)
-        end,
-        getInventory = function()
-            return Database:getInventory()
-        end,
-        consumeItem = function(code)
-            return Database:consumeItem(code)
-        end,
-        run = function()
-            self.encounters:clear()
-            self:closeBattle("무사히 도주했다.")
-        end,
-        defeated = function()
-            self.encounters:clear()
-            if Database and Database.recordDexEncounter and encounter.monster then
-                Database:recordDexEncounter(encounter.monster.code, encounter.place and encounter.place.id or 0, "defeated")
-            end
-            self:closeBattle(encounter.monster.name .. "이(가) 쓰러졌다!")
-        end,
-        partnerFainted = function()
-            self.encounters:clear()
-            _G.Player:healPartner()
-            self:closeBattle("파트너가 쓰러져 후퇴했다...")
+    
+    local monster = encounter.monster
+    -- 신수 데이터 보강 (Stats 및 Skills 병합)
+    local stats = GyeongjuSeed.monsterStats[monster.code] or {}
+    monster.hp = stats.hp or 30
+    monster.maxHp = stats.hp or 30
+    monster.attack = stats.attack or 10
+    monster.defense = stats.defense or 10
+    monster.spirit = stats.spirit or 10
+    monster.speed = stats.speed or 10
+    monster.element = stats.element or "memory"
+    monster.level = math.random(1, 3)
+    
+    -- 기술 로드
+    monster.skills = {}
+    local skillset = GyeongjuSeed.monsterSkillsets[monster.code] or {"kick"}
+    for _, scode in ipairs(skillset) do
+        for _, sk in ipairs(GyeongjuSeed.monsterSkills) do
+            if sk.code == scode then table.insert(monster.skills, sk); break end
+        end
+    end
+
+    local overlay = require("battle/BattleOverlay").new({
+        monster = monster,
+        onEnd = function(success)
+            self:closeBattle(success and "조사를 완료했다." or "조사에 실패했다.")
         end
     })
-    self.uiLayer:addChild(self.battleOverlay)
+    self.uiLayer:addChild(overlay)
+    self.battleOverlay = overlay
 end
 
 function MapScene:closeBattle(message)
@@ -616,6 +791,11 @@ function MapScene:closeBattle(message)
         self.battleOverlay:getParent():removeChild(self.battleOverlay)
     end
     self.battleOverlay = nil
+    
+    -- [추가] 배틀 종료 시 인카운터 시스템 클리어 (무한 루프 방지)
+    if self.encounters then
+        self.encounters:clear()
+    end
     self.suppressFieldInputFrames = 10
     self.lastMenuDown = true
     self.lastBookDown = true
@@ -639,26 +819,23 @@ function MapScene:showEncounter(encounter)
     self.dialogueBox:setText(msg, true)
 
     local marker = Sprite.new()
-    local glow = Pixel.new(0xFF3D81, 0.35, 90, 90)
+    local glow = Pixel.new(0xFF3D81, 0.35, 120, 120)
     glow:setAnchorPoint(0.5, 0.5)
     marker:addChild(glow)
 
-    local body = Shape.new()
-    body:setFillStyle(Shape.SOLID, 0xFFE66D, 0.95)
-    body:beginPath()
-    drawCirclePath(body, 0, 0, 28)
-    body:endPath()
-    marker:addChild(body)
-
-    local leftEye = Pixel.new(0x171717, 1, 6, 6)
-    leftEye:setAnchorPoint(0.5, 0.5)
-    leftEye:setPosition(-9, -4)
-    marker:addChild(leftEye)
-
-    local rightEye = Pixel.new(0x171717, 1, 6, 6)
-    rightEye:setAnchorPoint(0.5, 0.5)
-    rightEye:setPosition(9, -4)
-    marker:addChild(rightEye)
+    local monsterImg
+    if monster.sprite_path then
+        monsterImg = Utils.createFixedSizeBitmap(monster.sprite_path, 96, 96)
+    else
+        -- Fallback: 기존 픽셀 기반
+        monsterImg = Shape.new()
+        monsterImg:setFillStyle(Shape.SOLID, 0xFFE66D, 0.95)
+        monsterImg:beginPath()
+        drawCirclePath(monsterImg, 0, 0, 28)
+        monsterImg:endPath()
+    end
+    monsterImg:setAnchorPoint(0.5, 0.5)
+    marker:addChild(monsterImg)
 
     local mx, my = self.player:getPosition()
     marker:setPosition(mx + 110, my - 90)
@@ -685,7 +862,7 @@ function MapScene:tryCaptureEncounter(focusBonus)
         if self.story:isCurrentPlace(encounter.place.code) then
             local chapter = self.story:completeCurrentChapter()
             if chapter then
-                self.storyText:setText(self.story:getStatusText())
+                self:updateStoryGuide() -- [추가] 가이드 갱신
                 print("[Story] Complete: " .. chapter.title)
             end
         end
@@ -739,6 +916,154 @@ function MapScene:ensureSafeSpawn()
         count = count + 1
     end
     self.player:setPosition(_G.Player.worldX, _G.Player.worldY)
+end
+
+function MapScene:checkNPCInteractions()
+    if self.dialogueBox:isVisible() or self.battleOverlay or self.moramOverlay then
+        self.interactPrompt:setVisible(false)
+        return
+    end
+
+    local px, py = _G.Player.worldX, _G.Player.worldY
+    local nearDist = 80
+    local closestNPC = nil
+    local minDist = 9999
+
+    for _, marker in ipairs(self.npcMarkers) do
+        local dx = marker.x - px
+        local dy = marker.y - py
+        local d = math.sqrt(dx * dx + dy * dy)
+        if d < nearDist and d < minDist then
+            minDist = d
+            closestNPC = marker.data
+        end
+    end
+
+    self.nearNPC = closestNPC
+    if closestNPC then
+        self.interactPrompt:setVisible(true)
+    else
+        self.interactPrompt:setVisible(false)
+    end
+end
+
+function MapScene:updateStoryGuide()
+    if not self.story then return end
+    
+    local chapter = self.story:getCurrentChapter()
+    if not chapter then
+        self.goalText:setText("모든 조사를 완료했습니다!")
+        if self.storyMarker then self.storyMarker:setVisible(false) end
+        return
+    end
+
+    -- 상단 목표 텍스트 업데이트 (화면을 벗어나지 않도록 줄바꿈 처리)
+    local statusText = self.story:getStatusText()
+    self.storyText:setText(self:wrapHudText(statusText, 320)) -- 폭 320 내외로 제한
+
+    local goal = chapter.synopsis or "조사를 계속하세요."
+    self.goalText:setText(self:wrapHudText("▶ 목표: " .. goal, 320))
+
+    -- 지도 마커 업데이트
+    local targetPlace = nil
+    for _, p in ipairs(GyeongjuSeed.places) do
+        if p.code == chapter.placeCode then
+            targetPlace = p
+            break
+        end
+    end
+
+    if targetPlace then
+        local x, y = OSM:project(targetPlace.lat, targetPlace.lon)
+        local worldX = x + (self.mapW / 2)
+        local worldY = y + (self.mapH / 2)
+
+        if not self.storyMarker then
+            self.storyMarker = Sprite.new()
+            
+            -- 빛나는 퀘스트 마크 (느낌표 스타일)
+            local glow = Pixel.new(0xd4af37, 0.3, 80, 80)
+            glow:setAnchorPoint(0.5, 0.5)
+            self.storyMarker:addChild(glow)
+            
+            local icon = TextField.new(Font:get(48), "★")
+            icon:setTextColor(0xd4af37)
+            icon:setAnchorPoint(0.5, 0.5)
+            self.storyMarker:addChild(icon)
+            
+            self.storyMarkerLayer:addChild(self.storyMarker)
+        end
+        
+        self.storyMarker:setPosition(worldX, worldY)
+        self.storyMarker:setVisible(true)
+        self.questTargetX = worldX
+        self.questTargetY = worldY
+    else
+        self.questTargetX = nil
+        self.questTargetY = nil
+    end
+end
+
+-- [추가] HUD 텍스트 전용 간단 줄바꿈 유틸리티
+function MapScene:wrapHudText(text, maxWidth)
+    if not text or text == "" then return "" end
+    local wrapped = ""
+    local line = ""
+    local font = Font:get(28)
+    local temp = TextField.new(font, "")
+    
+    local i = 1
+    local textLen = #text
+    while i <= textLen do
+        local b = string.byte(text, i)
+        local len = 1
+        if b >= 240 then len = 4
+        elseif b >= 224 then len = 3
+        elseif b >= 192 then len = 2
+        end
+        
+        local char = string.sub(text, i, i + len - 1)
+        i = i + len
+        
+        if char == "\n" then
+            wrapped = wrapped .. line .. "\n"
+            line = ""
+        else
+            temp:setText(line .. char)
+            local w = temp:getWidth()
+            if w > 0 and w > maxWidth then
+                wrapped = wrapped .. line .. "\n"
+                line = char
+            else
+                line = line .. char
+            end
+        end
+    end
+    return wrapped .. line
+end
+
+function MapScene:updateQuestArrow()
+    if not self.questArrow or not self.questTargetX then
+        if self.questArrow then self.questArrow:setVisible(false) end
+        return
+    end
+
+    local px, py = _G.Player.worldX, _G.Player.worldY
+    local dx = self.questTargetX - px
+    local dy = self.questTargetY - py
+    local dist = math.sqrt(dx * dx + dy * dy)
+
+    -- 너무 가까우면 화살표 숨김
+    if dist < 200 then
+        self.questArrow:setVisible(false)
+    else
+        self.questArrow:setVisible(true)
+        local angle = math.atan2(dy, dx)
+        self.questArrow:setRotation(math.deg(angle) + 90)
+        
+        -- 부드럽게 깜빡이는 효과
+        self.questArrow:setAlpha(0.6 + math.sin(os.clock() * 5) * 0.4)
+    end
 end
 
 return MapScene

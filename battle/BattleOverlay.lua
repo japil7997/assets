@@ -1,460 +1,314 @@
 local BattleOverlay = Core.class(Sprite)
-local Database = require("data/database")
 local Font = require("utils/Font")
 local Utils = require("utils/utils")
+local DialogueBox = require("ui/DialogueBox")
 
--- 1. 상성 및 색상 상수
+-- 1. 상성 및 설정
 local TYPE_CHART = {
-    star = { shadow = 1.35, memory = 1.20, market = 0.80 },
-    stone = { flame = 1.30, flower = 1.20, water = 0.70 },
-    water = { flame = 1.35, stone = 1.25, flower = 0.75 },
-    flame = { flower = 1.35, shadow = 1.15, water = 0.70 },
-    memory = { shadow = 1.30, star = 0.80, market = 1.15 },
-    market = { memory = 1.20, stone = 0.85, star = 1.10 },
-    flower = { water = 1.25, stone = 0.75, flame = 0.70 },
-    shadow = { star = 1.25, memory = 1.15, flame = 0.85 }
+    memory = { dark = 1.5, spirit = 0.5 },
+    dark = { spirit = 1.5, memory = 0.5 },
+    spirit = { memory = 1.5, dark = 0.5 },
+    holy = { memory = 1.1, spirit = 1.1, dark = 1.1 }
 }
 
 local TYPE_COLORS = {
-    star = 0xFFE66D, stone = 0xA8A090, water = 0x58A8F0, flame = 0xF08030,
-    memory = 0xB8A0F0, market = 0xF8B850, flower = 0x78C850, shadow = 0x705898
+    memory = 0xB8A0F0, spirit = 0x58A8F0, dark = 0x705898, holy = 0xFFE66D
 }
 
--- 2. 전투용 UI 헬퍼 함수
-local function addBattleBox(parent, x, y, w, h, fill)
-    local box = Sprite.new()
-    box:addChild(Pixel.new(fill or 0xF8F8D8, 1, w, h))
-    local border = Shape.new()
-    border:setLineStyle(3, 0x202030, 1)
-    border:beginPath()
-    border:moveTo(0, 0); border:lineTo(w, 0); border:lineTo(w, h); border:lineTo(0, h); border:lineTo(0, 0)
-    border:endPath()
-    box:addChild(border)
-    box:setPosition(x, y)
-    parent:addChild(box)
-    return box
-end
-
-local function addBattleText(parent, text, x, y, color)
-    -- 폰트 사이즈를 14 -> 28로 키우고 스케일은 1.0으로 조정하여 선명하게 만듦
-    local field = TextField.new(Font:get(28), text or "")
-    field:setTextColor(color or 0x202030)
-    field:setPosition(math.floor(x), math.floor(y)) -- 정수 좌표 배치
-    field:setScale(1.0)
-    parent:addChild(field)
-    return field
-end
-
-local function addBlockMonster(parent, x, y, color, scale, spritePath)
-    local s = scale or 1
-    local body = Sprite.new()
+function BattleOverlay:init(data)
+    self.player = _G.Player
+    self.enemy = data.monster
+    self.onEnd = data.onEnd
     
-    -- 그림자
-    local shadow = Pixel.new(0x000000, 0.20, 78 * s, 16 * s)
-    shadow:setAnchorPoint(0.5, 0.5)
-    shadow:setPosition(0, 42 * s)
-    body:addChild(shadow)
-
-    -- 이미지 로드 시도
-    local charImg
-    if spritePath and spritePath ~= "" then
-        -- Utils.createFixedSizeBitmap은 이미지가 없으면 픽셀 박스를 반환함
-        charImg = Utils.createFixedSizeBitmap(spritePath, 128 * s, 128 * s)
-    else
-        -- 기존 픽셀 기반 몬스터 (Placeholder)
-        charImg = Sprite.new()
-        local core = Pixel.new(color, 1, 56 * s, 56 * s)
-        core:setAnchorPoint(0.5, 0.5)
-        charImg:addChild(core)
-        local shine = Pixel.new(0xFFFFFF, 0.70, 15 * s, 15 * s)
-        shine:setAnchorPoint(0.5, 0.5)
-        shine:setPosition(-13 * s, -13 * s)
-        charImg:addChild(shine)
-    end
-    
-    charImg:setAnchorPoint(0.5, 0.5)
-    body:addChild(charImg)
-    body:setPosition(x, y)
-    parent:addChild(body)
-    return body
-end
-
-local function typeMultiplier(attacker, defender)
-    if Database and Database.getTypeMultiplier then
-        local dbValue = Database:getTypeMultiplier(attacker, defender)
-        if dbValue then return dbValue end
-    end
-    local row = TYPE_CHART[attacker or "memory"]
-    if row and row[defender or "memory"] then return row[defender] end
-    return 1
-end
-
-local function typeMessage(mult)
-    if mult >= 1.25 then return " 효과가 뛰어난다!" end
-    if mult <= 0.80 then return " 효과가 별로다..." end
-    return ""
-end
-
--- 3. BattleOverlay 클래스 정의
-function BattleOverlay:init(encounter, callbacks)
-    self.encounter = encounter
-    self.callbacks = callbacks or {}
-    self.selected = 1
-    self.focusBonus = 0
-    self.stats = encounter.stats or {}
-
-    local partner = _G.Player:getPartner()
-    self.partner = partner
-    self.playerElement = partner and partner.element or "memory"
-    self.playerName = partner and partner.name or "조사원"
-    self.playerSkills = partner and partner.skills or {}
-    self.playerAttack = partner and partner.attack or 11
-
-    self.wildElement = self.stats.element or "memory"
-    self.wildSkills = Database:getMonsterSkills(encounter.monster.code)
-    self.maxHp = self.stats.hp or encounter.monster.base_hp or 24
-    self.wildHp = self.maxHp
-    self.playerMaxHp = partner and partner.maxHp or 24
-    self.playerHp = partner and partner.hp or self.playerMaxHp
-    self.messageLock = 0
-    self.mode = "main"
-    self.bagItems = {}
-    self.selectedBag = 1
-    self.selectedSkill = 1
-    self.lastKeys = {}
-    self.t = 0
     self.sw = application:getContentWidth()
     self.sh = application:getContentHeight()
-    self:build()
-end
-
-function BattleOverlay:build()
-    local monster = self.encounter.monster
-    local fieldH = self.sh * 0.56
-    self:addChild(Pixel.new(0xE8F0C8, 0.98, self.sw, self.sh * 0.76))
-    local band = Pixel.new(0xB8D878, 1, self.sw, fieldH * 0.42)
-    band:setPosition(0, fieldH * 0.34)
-    self:addChild(band)
-
-    addBattleText(self, monster.name, self.sw * 0.07, self.sh * 0.10)
-    addBattleText(self, "Lv 3", self.sw * 0.07, self.sh * 0.155)
-    addBattleBox(self, self.sw * 0.07, self.sh * 0.19, self.sw * 0.34, 15, 0xFFFFFF)
-    self.wildHpBar = Pixel.new(0x38B860, 1, self.sw * 0.27, 7)
-    self.wildHpBar:setPosition(self.sw * 0.105, self.sh * 0.197)
-    self:addChild(self.wildHpBar)
-
-    self.enemyBaseX = self.sw * 0.72
-    local wildColor = TYPE_COLORS[self.wildElement] or 0xF8D048
-    local partnerColor = TYPE_COLORS[self.playerElement] or 0x58A8F0
     
-    -- 야생 신수 (스프라이트 경로 추가)
-    self.enemyView = addBlockMonster(self, self.enemyBaseX, self.sh * 0.25, wildColor, 1.25, monster.sprite_path)
+    -- 배경 (반투명 어둠)
+    local bg = Pixel.new(0x000000, 0.85, self.sw, self.sh)
+    self:addChild(bg)
     
-    -- 파트너 신수 (스프라이트 경로 추가)
-    local partnerSprite = self.partner and self.partner.sprite_path or nil
-    addBlockMonster(self, self.sw * 0.25, self.sh * 0.50, partnerColor, 1.05, partnerSprite)
+    self:buildUI()
+    self:startBattle()
+end
 
-    addBattleText(self, self.playerName, self.sw * 0.54, self.sh * 0.40)
-    addBattleBox(self, self.sw * 0.54, self.sh * 0.43, self.sw * 0.34, 15, 0xFFFFFF)
-    self.playerHpBar = Pixel.new(0x38B860, 1, self.sw * 0.27, 7)
-    self.playerHpBar:setPosition(self.sw * 0.575, self.sh * 0.437)
-    self:addChild(self.playerHpBar)
-
-    -- 메세지 박스 (txtwind.png 사용)
-    local msgTex = Texture.new("images/UI/txtwind.png", true, {filter = Texture.NEAREST})
-    local msgBg = Bitmap.new(msgTex)
-    local msgW, msgH = self.sw * 0.58, self.sh * 0.16
-    msgBg:setScale(msgW / msgBg:getWidth(), msgH / msgBg:getHeight())
-    msgBg:setPosition(self.sw * 0.04, self.sh * 0.58)
-    self:addChild(msgBg)
+function BattleOverlay:buildUI()
+    -- 1. 대화창 (하단)
+    self.dialogueBox = DialogueBox.new(self.sw * 0.95, 160)
+    self.dialogueBox:setPosition(self.sw/2, self.sh - 100)
+    self:addChild(self.dialogueBox)
     
-    self.messageText = addBattleText(self, "야생 " .. monster.name .. " 출현!", self.sw * 0.04 + 20, self.sh * 0.58 + 40)
-
-    self.optionBox = addBattleBox(self, self.sw * 0.62, self.sh * 0.58, self.sw * 0.34, self.sh * 0.16, 0xF8F8D8)
-    self.options = {"술법", "모람", "봉인", "도주"}
-    self.cursor = addBattleText(self.optionBox, ">", 10, 35)
-    addBattleText(self.optionBox, "술법", 32, 35)
-    addBattleText(self.optionBox, "모람", self.sw * 0.17, 35)
-    addBattleText(self.optionBox, "봉인", 32, 92)
-    addBattleText(self.optionBox, "도주", self.sw * 0.17, 92)
-    self:updateCursor()
-end
-
--- (메서드 생략: openBag, closeBag, renderBag, updateBagCursor, pressed, update, 
---  moveSelection, updateCursor, choose, useSelectedItem, openSkills, closeSkills, 
---  renderSkills, updateSkillCursor, useSelectedSkill, run, attackWild, 
---  getCaptureBonus, updateHpBars, setMessage)
--- ... 위 MapScene.lua에 있던 BattleOverlay 관련 메서드들을 그대로 옮겨옵니다 ...
-
-function BattleOverlay:openBag()
-    self.mode = "bag"
-    self.selectedBag = 1
-    if self.callbacks.getInventory then
-        self.bagItems = self.callbacks.getInventory() or {}
-    end
-    self:renderBag()
-end
-
-function BattleOverlay:closeBag()
-    self.mode = "main"
-    if self.bagBox and self.bagBox:getParent() then
-        self.bagBox:getParent():removeChild(self.bagBox)
-    end
-    self.bagBox = nil
-end
-
-function BattleOverlay:renderBag()
-    if self.bagBox and self.bagBox:getParent() then
-        self.bagBox:getParent():removeChild(self.bagBox)
-    end
-
-    self.bagBox = addBattleBox(self, self.sw * 0.10, self.sh * 0.12, self.sw * 0.80, self.sh * 0.48, 0xF8F8D8)
-    addBattleText(self.bagBox, "모 람", 18, 42)
-
-    if #self.bagItems == 0 then
-        addBattleText(self.bagBox, "비어있음", 18, 105)
-        return
-    end
-
-    self.bagCursor = addBattleText(self.bagBox, ">", 18, 95)
-    for i = 1, math.min(5, #self.bagItems) do
-        local item = self.bagItems[i]
-        local t = addBattleText(self.bagBox, item.name .. " x" .. tostring(item.amount), 48, 95 + ((i - 1) * 46))
-        t:setScale(0.65) -- 리스트 항목은 큰 폰트를 약간 줄여서 배치
-    end
-    self:updateBagCursor()
-end
-
-function BattleOverlay:updateBagCursor()
-    if self.bagCursor then
-        self.bagCursor:setPosition(18, 95 + ((self.selectedBag - 1) * 46))
-    end
-end
-
-function BattleOverlay:pressed(keys, key)
-    return keys[key] and not self.lastKeys[key]
-end
-
-function BattleOverlay:update(activeKeys)
-    activeKeys = activeKeys or {}
-    self.t = self.t + 0.08
-    self.enemyView:setX(self.enemyBaseX + math.sin(self.t * 3) * 2)
-    self.enemyView:setY((self.sh * 0.25) + math.sin(self.t) * 3)
-    if self.messageLock > 0 then
-        self.messageLock = self.messageLock - 1
-        self.lastKeys = {left=activeKeys.left, right=activeKeys.right, up=activeKeys.up, down=activeKeys.down, menu=activeKeys.menu, jump=activeKeys.jump}
-        return
-    end
-    if self.mode == "bag" then
-        if self:pressed(activeKeys, "up") then
-            self.selectedBag = math.max(1, self.selectedBag - 1)
-            self:updateBagCursor()
+    -- [추가] 대화창 터치 시 다음으로 넘기기
+    self.dialogueBox:addEventListener(Event.TOUCHES_BEGIN, function(e)
+        if self.dialogueBox:isVisible() and self.dialogueBox:hitTestPoint(e.touch.x, e.touch.y) then
+            self.dialogueBox:next()
+            e:stopPropagation()
         end
-        if self:pressed(activeKeys, "down") then
-            self.selectedBag = math.min(#self.bagItems, self.selectedBag + 1)
-            self:updateBagCursor()
+    end)
+    
+    -- 2. 신수 표시 구역
+    self.playerSprite = self:createMonsterSprite(self.player.partner, self.sw * 0.25, self.sh * 0.55, 1.2)
+    self.enemySprite = self:createMonsterSprite(self.enemy, self.sw * 0.75, self.sh * 0.3, 1.2)
+    
+    -- 3. 체력바 UI
+    self.playerBar = self:createHPBar(self.player.partner, self.sw * 0.1, self.sh * 0.65)
+    self.enemyBar = self:createHPBar(self.enemy, self.sw * 0.6, self.sh * 0.15)
+end
+
+function BattleOverlay:createMonsterSprite(mon, x, y, scale)
+    local container = Sprite.new()
+    local img = Utils.createFixedSizeBitmap(mon.sprite_path, 160 * scale, 160 * scale)
+    img:setAnchorPoint(0.5, 0.5)
+    container:addChild(img)
+    container:setPosition(x, y)
+    self:addChild(container)
+    return container
+end
+
+function BattleOverlay:createHPBar(mon, x, y)
+    local container = Sprite.new()
+    local w, h = 240, 45
+    
+    -- 배경
+    local bg = Pixel.new(0x333333, 1, w, h)
+    container:addChild(bg)
+    
+    -- 이름 및 레벨
+    local nameTxt = TextField.new(Font:get(22), mon.name .. " Lv." .. (mon.level or 1))
+    nameTxt:setTextColor(0xFFFFFF)
+    nameTxt:setPosition(5, -5)
+    container:addChild(nameTxt)
+    
+    -- 게이지
+    local barWidth = w - 10
+    local fill = Pixel.new(0x44FF44, 1, barWidth, 10)
+    fill:setPosition(5, 25)
+    container:addChild(fill)
+    
+    container:setPosition(x, y)
+    self:addChild(container)
+    
+    return { container = container, fill = fill, maxWidth = barWidth, mon = mon, nameTxt = nameTxt }
+end
+
+function BattleOverlay:updateBars()
+    local function updateBar(bar)
+        local ratio = math.max(0, bar.mon.hp / (bar.mon.maxHp or 30))
+        bar.fill:setWidth(bar.maxWidth * ratio)
+        if ratio < 0.2 then bar.fill:setColor(0xFF4444)
+        elseif ratio < 0.5 then bar.fill:setColor(0xFFFF44)
+        else bar.fill:setColor(0x44FF44) end
+    end
+    updateBar(self.playerBar)
+    updateBar(self.enemyBar)
+end
+
+function BattleOverlay:startBattle()
+    self.dialogueBox:showDialogue("알림", { "야생의 " .. self.enemy.name .. "이(가) 나타났다!" }, function()
+        self:showMenu()
+    end)
+end
+
+function BattleOverlay:showMenu()
+    self.menuLayer = Sprite.new()
+    self:addChild(self.menuLayer)
+    
+    local options = {
+        { name = "공격", action = function() self:showSkills() end },
+        { name = "기록(Capture)", action = function() self:tryCapture() end },
+        { name = "물품(Item)", action = function() self:showItems() end },
+        { name = "도망", action = function() self:endBattle("무사히 도망쳤다.") end }
+    }
+    
+    local btnW, btnH = 200, 60
+    for i, opt in ipairs(options) do
+        local btn = Sprite.new()
+        local bg = Pixel.new(0x222222, 0.9, btnW, btnH)
+        btn:addChild(bg)
+        local txt = TextField.new(Font:get(24), opt.name)
+        txt:setTextColor(0xFFFFFF)
+        txt:setAnchorPoint(0.5, 0.5)
+        txt:setPosition(btnW/2, btnH/2)
+        btn:addChild(txt)
+        
+        btn:setPosition(self.sw - btnW - 20, self.sh - 350 + (i-1) * (btnH + 15))
+        btn:addEventListener(Event.TOUCHES_BEGIN, function(e)
+            if btn:hitTestPoint(e.touch.x, e.touch.y) then
+                self.menuLayer:removeFromParent()
+                opt.action()
+            end
+        end)
+        self.menuLayer:addChild(btn)
+    end
+end
+
+function BattleOverlay:showSkills()
+    self.skillLayer = Sprite.new()
+    self:addChild(self.skillLayer)
+    
+    local skills = self.player.partner.skills
+    local btnW, btnH = 220, 60
+    
+    for i, sk in ipairs(skills) do
+        local btn = Sprite.new()
+        local color = TYPE_COLORS[sk.element] or 0x666666
+        local bg = Pixel.new(color, 0.8, btnW, btnH)
+        btn:addChild(bg)
+        local txt = TextField.new(Font:get(22), sk.name)
+        txt:setTextColor(0xFFFFFF)
+        txt:setAnchorPoint(0.5, 0.5)
+        txt:setPosition(btnW/2, btnH/2)
+        btn:addChild(txt)
+        
+        btn:setPosition(20 + ((i-1)%2) * (btnW + 10), self.sh - 350 + math.floor((i-1)/2) * (btnH + 10))
+        btn:addEventListener(Event.TOUCHES_BEGIN, function(e)
+            if btn:hitTestPoint(e.touch.x, e.touch.y) then
+                self.skillLayer:removeFromParent()
+                self:useSkill(sk)
+            end
+        end)
+        self.skillLayer:addChild(btn)
+    end
+end
+
+function BattleOverlay:useSkill(skill)
+    local msg = { self.player.partner.name .. "의 " .. skill.name .. "!" }
+    
+    -- 데미지 계산 (상성 포함)
+    local multiplier = 1.0
+    if TYPE_CHART[skill.element] and TYPE_CHART[skill.element][self.enemy.element] then
+        multiplier = TYPE_CHART[skill.element][self.enemy.element]
+    end
+    
+    if multiplier > 1.1 then table.insert(msg, "효과가 굉장했다!")
+    elseif multiplier < 0.9 then table.insert(msg, "효과가 별로인 듯하다...") end
+    
+    local dmg = math.floor(skill.power * (self.player.partner.attack / 10) * multiplier)
+    self.enemy.hp = self.enemy.hp - dmg
+    self:updateBars()
+    
+    self.dialogueBox:showDialogue(self.player.partner.name, msg, function()
+        if self.enemy.hp <= 0 then
+            self:victory()
+        else
+            self:enemyTurn()
         end
-        if self:pressed(activeKeys, "menu") then self:useSelectedItem() end
-        if self:pressed(activeKeys, "jump") then self:closeBag() end
-        self.lastKeys = {left=activeKeys.left, right=activeKeys.right, up=activeKeys.up, down=activeKeys.down, menu=activeKeys.menu, jump=activeKeys.jump}
+    end)
+end
+
+function BattleOverlay:tryCapture()
+    local ratio = self.enemy.hp / self.enemy.maxHp
+    local chance = 0.3 + (1 - ratio) * 0.5 + (self._captureBonus or 0)
+    self._captureBonus = 0 -- 사용 후 초기화
+    
+    self.dialogueBox:showDialogue("기록", { "모람에 " .. self.enemy.name .. "의 정보를 각인 중..." }, function()
+        if math.random() < (chance) then
+            self.player:addMonster(self.enemy)
+            self:endBattle(self.enemy.name .. "의 기록을 완료했다!", true)
+        else
+            self.dialogueBox:showDialogue("실패", { "기록에 실패했다! 신수가 거세게 저항한다." }, function()
+                self:enemyTurn()
+            end)
+        end
+    end)
+end
+
+function BattleOverlay:enemyTurn()
+    local sk = { name = "몸통박치기", power = 10 }
+    local dmg = math.floor(sk.power * 1.0) -- 적 데미지는 단순화
+    self.player.partner.hp = self.player.partner.hp - dmg
+    self:updateBars()
+    
+    self.dialogueBox:showDialogue(self.enemy.name, { self.enemy.name .. "의 " .. sk.name .. "!", dmg .. "의 피해를 입었다." }, function()
+        if self.player.partner.hp <= 0 then
+            self:endBattle("파트너가 쓰러졌다...", false)
+        else
+            self:showMenu()
+        end
+    end)
+end
+
+function BattleOverlay:victory()
+    local exp = 50 -- 고정 경험치
+    self.player:addExp(exp)
+    self:endBattle(self.enemy.name .. "에게 승리했다!\n경험치 " .. exp .. "를 획득했다.", true)
+end
+
+function BattleOverlay:showItems()
+    self.itemLayer = Sprite.new()
+    self:addChild(self.itemLayer)
+    
+    local items = Database:getInventory()
+    local btnW, btnH = 220, 60
+    
+    if #items == 0 then
+        self.dialogueBox:showDialogue("알림", { "사용 가능한 물품이 없습니다." }, function()
+            self.itemLayer:removeFromParent()
+            self:showMenu()
+        end)
         return
     end
 
-    if self.mode == "skills" then
-        if self:pressed(activeKeys, "up") then
-            self.selectedSkill = math.max(1, self.selectedSkill - 1)
-            self:updateSkillCursor()
+    for i, it in ipairs(items) do
+        local btn = Sprite.new()
+        local bg = Pixel.new(0x333333, 0.9, btnW, btnH)
+        btn:addChild(bg)
+        local txt = TextField.new(Font:get(20), it.name .. " x" .. it.amount)
+        txt:setTextColor(0xFFFFFF)
+        txt:setAnchorPoint(0.5, 0.5)
+        txt:setPosition(btnW/2, btnH/2)
+        btn:addChild(txt)
+        
+        btn:setPosition(20 + ((i-1)%2) * (btnW + 10), self.sh - 350 + math.floor((i-1)/2) * (btnH + 10))
+        btn:addEventListener(Event.TOUCHES_BEGIN, function(e)
+            if btn:hitTestPoint(e.touch.x, e.touch.y) then
+                self.itemLayer:removeFromParent()
+                self:useItem(it)
+            end
+        end)
+        self.itemLayer:addChild(btn)
+    end
+end
+
+function BattleOverlay:useItem(item)
+    Database:consumeItem(item.code)
+    local msg = { item.name .. "을(를) 사용했다!" }
+    
+    if item.code == "red_medicine" then
+        local heal = 20
+        self.player.partner.hp = math.min(self.player.partner.maxHp, self.player.partner.hp + heal)
+        table.insert(msg, "파트너의 기운이 " .. heal .. "만큼 회복되었다.")
+    elseif item.code == "soul_paper" then
+        self._captureBonus = (self._captureBonus or 0) + 0.2
+        table.insert(msg, "신수의 저항이 약해진 것 같다! (포획 확률 증가)")
+    end
+    
+    self:updateBars()
+    self.dialogueBox:showDialogue("물품", msg, function()
+        self:enemyTurn()
+    end)
+end
+
+function BattleOverlay:endBattle(msg, success)
+    self.dialogueBox:showDialogue("결과", { msg }, function()
+        if self.onEnd then self.onEnd(success) end
+    end)
+end
+
+function BattleOverlay:update(keys)
+    -- 대화창 타이핑 효과 업데이트
+    if self.dialogueBox then self.dialogueBox:update() end
+
+    -- [추가] 키보드 입력 처리 (Z, Space, Enter)
+    if keys and (keys[KeyCode.Z] or keys[KeyCode.SPACE] or keys[KeyCode.ENTER]) then
+        if not self._lastActionKey then
+            if self.dialogueBox and self.dialogueBox:isVisible() then
+                self.dialogueBox:next()
+            end
+            self._lastActionKey = true
         end
-        if self:pressed(activeKeys, "down") then
-            self.selectedSkill = math.min(#self.playerSkills, self.selectedSkill + 1)
-            self:updateSkillCursor()
-        end
-        if self:pressed(activeKeys, "menu") then self:useSelectedSkill() end
-        if self:pressed(activeKeys, "jump") then self:closeSkills() end
-        self.lastKeys = {left=activeKeys.left, right=activeKeys.right, up=activeKeys.up, down=activeKeys.down, menu=activeKeys.menu, jump=activeKeys.jump}
-        return
-    end
-
-    if self:pressed(activeKeys, "left") then self:moveSelection(-1, 0) end
-    if self:pressed(activeKeys, "right") then self:moveSelection(1, 0) end
-    if self:pressed(activeKeys, "up") then self:moveSelection(0, -1) end
-    if self:pressed(activeKeys, "down") then self:moveSelection(0, 1) end
-    if self:pressed(activeKeys, "menu") then self:choose() end
-    if self:pressed(activeKeys, "jump") then self:run() end
-    self.lastKeys = {left=activeKeys.left, right=activeKeys.right, up=activeKeys.up, down=activeKeys.down, menu=activeKeys.menu, jump=activeKeys.jump}
-end
-
-function BattleOverlay:moveSelection(dx, dy)
-    local col = ((self.selected - 1) % 2) + 1
-    local row = math.floor((self.selected - 1) / 2) + 1
-    col = math.max(1, math.min(2, col + dx))
-    row = math.max(1, math.min(2, row + dy))
-    self.selected = (row - 1) * 2 + col
-    self:updateCursor()
-end
-
-function BattleOverlay:updateCursor()
-    local x = (self.selected == 2 or self.selected == 4) and (self.sw * 0.17 - 22) or 10
-    local y = (self.selected > 2) and 92 or 35
-    self.cursor:setPosition(x, y)
-end
-
-function BattleOverlay:choose()
-    local option = self.options[self.selected]
-    if option == "술법" then
-        self:openSkills()
-    elseif option == "모람" then
-        self:openBag()
-    elseif option == "봉인" then
-        if self.callbacks.capture then self.callbacks.capture(self:getCaptureBonus()) end
-    elseif option == "도주" then
-        self:run()
-    end
-end
-
-function BattleOverlay:useSelectedItem()
-    local item = self.bagItems[self.selectedBag]
-    if not item then return end
-
-    if self.callbacks.consumeItem and not self.callbacks.consumeItem(item.code) then
-        self:setMessage("남은 " .. item.name .. "이(가) 없다.")
-        self:closeBag()
-        return
-    end
-
-    item.amount = math.max(0, (item.amount or 1) - 1)
-
-    if item.itemType == "capture" then
-        self:closeBag()
-        if self.callbacks.capture then self.callbacks.capture(self:getCaptureBonus() + (item.effectValue or 0)) end
-    elseif item.itemType == "heal" then
-        self.playerHp = math.min(self.playerMaxHp, self.playerHp + (item.effectValue or 0))
-        self:updateHpBars()
-        self:closeBag()
-        self:setMessage(item.name .. " 사용. 기운이 회복되었다.")
-    elseif item.itemType == "buff" then
-        self.focusBonus = math.min(0.35, self.focusBonus + (item.effectValue or 0))
-        self:closeBag()
-        self:setMessage(item.name .. " 사용. 봉인력이 올랐다.")
-    elseif item.itemType == "escape" then
-        self:closeBag()
-        self:run()
     else
-        self:closeBag()
-        self:setMessage(item.name .. " 사용.")
+        self._lastActionKey = false
     end
-end
-
-function BattleOverlay:openSkills()
-    self.mode = "skills"
-    self.selectedSkill = 1
-    self:renderSkills()
-end
-
-function BattleOverlay:closeSkills()
-    self.mode = "main"
-    if self.skillBox and self.skillBox:getParent() then
-        self.skillBox:getParent():removeChild(self.skillBox)
-    end
-    self.skillBox = nil
-end
-
-function BattleOverlay:renderSkills()
-    if self.skillBox and self.skillBox:getParent() then
-        self.skillBox:getParent():removeChild(self.skillBox)
-    end
-    self.skillBox = addBattleBox(self, self.sw * 0.10, self.sh * 0.12, self.sw * 0.80, self.sh * 0.48, 0xF8F8D8)
-    addBattleText(self.skillBox, "술법 선택", 18, 42)
-    if #self.playerSkills == 0 then
-        addBattleText(self.skillBox, "사용 가능한 술법이 없다.", 18, 105)
-        return
-    end
-    self.skillCursor = addBattleText(self.skillBox, ">", 18, 95)
-    for i = 1, math.min(5, #self.playerSkills) do
-        local skill = self.playerSkills[i]
-        local t = addBattleText(self.skillBox, skill.name .. "  위력:" .. tostring(skill.power), 48, 95 + ((i - 1) * 46))
-        t:setScale(0.65)
-    end
-    self:updateSkillCursor()
-end
-
-function BattleOverlay:updateSkillCursor()
-    if self.skillCursor then
-        self.skillCursor:setPosition(18, 95 + ((self.selectedSkill - 1) * 46))
-    end
-end
-
-function BattleOverlay:useSelectedSkill()
-    local skill = self.playerSkills[self.selectedSkill]
-    if not skill then return end
-    self:closeSkills()
-    self:attackWild(skill)
-end
-
-function BattleOverlay:run()
-    if self.callbacks.run then self.callbacks.run() end
-end
-
-function BattleOverlay:attackWild(skill)
-    skill = skill or (self.playerSkills and self.playerSkills[1]) or nil
-    local skillName = skill and skill.name or "기본 공격"
-    local skillPower = skill and skill.power or 0
-    local skillElement = skill and skill.skillType or self.playerElement
-
-    local rarity = self.encounter.monster.rarity
-    local wildDefense = self.stats.defense or 8
-    local playerMult = typeMultiplier(skillElement, self.wildElement)
-    local basePower = self.playerAttack + math.floor(skillPower / 2)
-    local damage = math.floor((basePower + math.random(0, 4) - math.floor(wildDefense / 6)) * playerMult)
-    if rarity == "rare" then damage = damage - 1 end
-    if rarity == "epic" or rarity == "guardian" then damage = damage - 2 end
-    if damage < 2 then damage = 2 end
-
-    self.wildHp = math.max(0, self.wildHp - damage)
-    self.focusBonus = math.min(0.20, self.focusBonus + 0.04)
-    self:updateHpBars()
-    self:setMessage(self.playerName .. "의 " .. skillName .. "!" .. typeMessage(playerMult))
-    self.enemyView:setX(self.enemyBaseX + 10)
-
-    if self.wildHp <= 0 then
-        self.messageLock = 30
-        if self.callbacks.defeated then self.callbacks.defeated() end
-        return
-    end
-
-    local wildSkill = self.wildSkills and self.wildSkills[math.min(#self.wildSkills, 2)] or nil
-    local wildAttack = self.stats.attack or 8
-    if wildSkill and wildSkill.power and wildSkill.power > 0 then
-        wildAttack = math.floor((wildAttack + wildSkill.power) / 2)
-    end
-    local wildMult = typeMultiplier(self.wildElement, self.playerElement)
-    local counter = math.max(1, math.floor((math.floor(wildAttack / 7) + math.random(0, 3)) * wildMult))
-    self.playerHp = math.max(0, self.playerHp - counter)
-    self:updateHpBars()
-
-    if self.playerHp <= 0 then
-        self:setMessage(self.playerName .. "이(가) 쓰러졌다...")
-        self.messageLock = 30
-        if self.callbacks.partnerFainted then self.callbacks.partnerFainted() end
-    end
-end
-
-function BattleOverlay:getCaptureBonus()
-    local hpRatio = self.wildHp / self.maxHp
-    local hpBonus = (1 - hpRatio) * 0.32
-    return self.focusBonus + hpBonus
-end
-
-function BattleOverlay:updateHpBars()
-    local wildRatio = self.wildHp / self.maxHp
-    local playerRatio = self.playerHp / self.playerMaxHp
-    self.wildHpBar:setScaleX(math.max(0.04, wildRatio))
-    self.playerHpBar:setScaleX(math.max(0.04, playerRatio))
-end
-
-function BattleOverlay:setMessage(text)
-    self.messageText:setText(text)
-    self.messageLock = 14
 end
 
 return BattleOverlay
